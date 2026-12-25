@@ -674,11 +674,26 @@ def device_status(profile: Optional[str] = None) -> Dict[str, Any]:
     return _collect_device_status(serial, None, ["status"])
 
 
+def emulator_avd_home() -> Optional[str]:
+    env_home = os.environ.get("ANDROID_AVD_HOME")
+    if env_home:
+        return env_home
+    candidates = (Path.home() / ".config" / ".android" / "avd", Path.home() / ".android" / "avd")
+    for cand in candidates:
+        if (cand / "viny-motion.ini").is_file():
+            return str(cand)
+    for cand in candidates:
+        if cand.is_dir():
+            return str(cand)
+    return None
+
+
 def emulators_list() -> Dict[str, Any]:
     emu = emulator_binary()
     avds: List[str] = []
     if emu:
-        res = run_cmd([emu, "-list-avds"], timeout=15)
+        avd_home = emulator_avd_home()
+        res = run_cmd([emu, "-list-avds"], timeout=15, env={"ANDROID_AVD_HOME": avd_home} if avd_home else None)
         avds = [
             ln.strip() for ln in res.out.splitlines()
             if ln.strip() and not ln.strip().startswith(("INFO", "WARNING", "ERROR", "*"))

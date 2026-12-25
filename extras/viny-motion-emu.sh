@@ -34,6 +34,14 @@ PLAY_SERIAL="${VINY_PLAY_SERIAL:-emulator-5556}"
 BOOT_TIMEOUT="${VINY_BOOT_TIMEOUT:-180}"
 SERIAL="$ROOT_SERIAL"
 
+if [ -z "${ANDROID_AVD_HOME:-}" ]; then
+  if [ -f "$HOME/.config/.android/avd/${ROOT_AVD}.ini" ]; then
+    export ANDROID_AVD_HOME="$HOME/.config/.android/avd"
+  elif [ -f "$HOME/.android/avd/${ROOT_AVD}.ini" ]; then
+    export ANDROID_AVD_HOME="$HOME/.android/avd"
+  fi
+fi
+
 [ -x "$EMU" ] || { echo "ERROR: emulator not found at $EMU"; exit 1; }
 [ -x "$ADB" ] || { echo "ERROR: adb not found at $ADB"; exit 1; }
 
