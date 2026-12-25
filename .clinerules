@@ -6,11 +6,21 @@ instrumentation, traffic capture, storage extraction, and reporting.
 
 ## Context for the agent
 
-- The **viny-motion MCP server** (`genymotion`, 40+ tools) is registered in Cline at
-  `~/.cline/data/settings/cline_mcp_settings.json`. It is backed by
-  `/home/user/genymotion/mcp_server.py` (FastMCP, stdio). Use its tools
-  (`full_static_analysis`, `full_dynamic_analysis`, `full_pentest`, SAST/DAST/
-  runtime/storage tools) for ad-hoc checks.
+- The **viny-motion MCP server** (`genymotion`, 74 tools) is bundled in this repo at
+  `extras/viny-motion-mcp/mcp_server.py` (MCP stdio; FastMCP/MCPServer compatible) with
+  backend modules `pt_core.py`, `pt_static.py`, `pt_dynamic.py`, `pt_drozer.py`,
+  `pt_findings.py`, `pipeline_tools.py`. It is registered project-locally in
+  `opencode.json`; `./extras/viny-motion-mcp/install.sh` registers it in
+  `~/.config/opencode/` and `~/.cline/data/settings/cline_mcp_settings.json` (Cline
+  snippet also in `extras/viny-motion-mcp/README.md`). Use its tools
+  (`check_authorization`, `get_target_config`, `full_static_analysis`,
+  `full_dynamic_analysis`, `full_pentest`, `apk_metadata`, `analyze_manifest`,
+  `extract_secrets`/`sast_secrets_scan`, `decompile_apk`, `frida_run_script`,
+  `objection_*`, `dump_storage`, `capture_traffic`, `drozer_*`, `add_finding`,
+  `generate_report`, `run_pipeline_phase`, `run_dast`) for ad-hoc checks.
+  Every target/device tool enforces the same authorization gate as the shell pipeline
+  (`target.authorization_ref` in `config/target.yaml`); errors return `{"ok": false, "error": ...}`.
+  Call tools from bash with `python3 extras/viny-motion-mcp/mcp_call.py <tool> key=value ...`.
 - The **Burp MCP server** (`burp`, 56 tools) is also registered in Cline (same
   settings file). It is backed by
   `/home/user/Documents/burp-mcp/burp_unified_mcp.py` with env:
@@ -32,6 +42,9 @@ instrumentation, traffic capture, storage extraction, and reporting.
 - Run one phase: `./run.sh 01_static` (see `./run.sh list` for all)
 - Run selected phases: `./run.sh 00_acquire 02_setup_viny_motion 04_dynamic_objection`
 - Add RAG knowledge dispatch per phase: `./run.sh --rag <phase...>`
+- Register the viny-motion MCP server (opencode + Cline): `./extras/viny-motion-mcp/install.sh`
+- List/call MCP tools from the shell: `python3 extras/viny-motion-mcp/mcp_call.py --list`
+  and `python3 extras/viny-motion-mcp/mcp_call.py full_static_analysis apk_path=/path/app.apk`
 
 ## Phase map (phases/*.sh)
 
@@ -41,6 +54,7 @@ instrumentation, traffic capture, storage extraction, and reporting.
 | 01 | static | jadx decompile, manifest audit, secrets, native libs |
 | 02 | setup_viny_motion | Create/start viny-motion device, install APK |
 | 03 | dynamic_drozer | Drozer enumeration + exploitation |
+| 03b | dynamic_drozer_mcp | Drozer via bundled viny-motion MCP server (falls back to phase 03) |
 | 04 | dynamic_objection | Frida-based runtime hooking (SSL pin, root bypass, keychain) |
 | 05 | frida_hooks | Custom Frida scripts (tracing, memory, SSL bypass) |
 | 06 | traffic_capture | Burp proxy setup + API endpoint extraction |
@@ -77,20 +91,32 @@ auth:
 
 ## Usage flow for a target
 
-1. Confirm authorization/scope for the target app.
-2. Ensure the viny-motion device is available (`~/genymotion/gmtool list` or start it).
+1. Confirm authorization/scope for the target app (set `target.authorization_ref` in
+   `config/target.yaml` — required by both `./run.sh` and every MCP target tool).
+2. Ensure a device is running via the two-AVD driver: `./extras/viny-motion-emu.sh start`
+   defaults to the rootable `viny-motion` AVD (`emulator-5554`, google_apis userdebug) and
+   auto-roots it (uid=0). `start play` boots `viny-motion-play` (`emulator-5556`, Play Store
+   user build, no native adb root; Magisk ramdisk via `VINY_PLAY_RAMDISK` optional);
+   `start all` boots both; `profiles` shows both. MCP equivalents: `emulators_list`,
+   `emulator_start(profile="root"|"play"|"all", auto_root=true)`, `emulator_root`,
+   `device_status(profile=...)`. Dynamic flows auto-start/root the root profile.
 3. Create/update `config/target.yaml` for the target (set `apk.path`,
    `apk.package_name`, `viny-motion.device_name`).
-4. `./run.sh check` to validate config + tools.
-5. `./run.sh all` for the full run, or run specific phases incrementally.
-6. Review `reports/run_<ts>/` and `findings/findings.json`.
+4. `./run.sh check` to validate config + tools (or MCP `check_authorization`).
+5. `./run.sh all` for the full run, or run specific phases incrementally (or drive the
+   same capabilities interactively via the MCP server's `full_static_analysis`,
+   `full_dynamic_analysis`, `full_pentest` and `drozer_*` tools).
+6. Review `reports/run_<ts>/` (MCP runs use `reports/mcp_<ts>/`) and
+   `findings/findings.json`.
 
 ## Environment notes discovered
 
 - Tooling present: adb, drozer, objection, frida, frida-ps, frida-trace, jq,
-  viny-motion at `~/genymotion`.
-- `jadx` was NOT on PATH during setup — use the MCP static-analysis fallback
-  (line `JADX = shutil.which("jadx") or "/tmp/jadx/bin/jadx"`) or install it
-  (`apt install jadx`) before the static phase if needed.
-- Before running the pipeline, verify `gmtool`/adb can see the running device:
-  `~/genymotion/gmtool list` and `adb devices`.
+  viny-motion custom emulator at `~/android-sdk` (`extras/viny-motion-emu.sh`).
+- `jadx`/`apktool` may be missing — MCP static tools return a clear error until one is
+  installed (`apt install jadx` / `apt install apktool`); `apk_metadata` still works with
+  `aapt`/`aapt2`, and `extract_secrets` can scan any decompiled directory passed as `target`.
+- MCP server runtime needs Python 3.11+ and the `mcp` SDK (`pip install 'mcp>=1.2'`),
+  installed by `./setup.sh` or `./extras/viny-motion-mcp/install.sh`.
+- Before running the pipeline, verify adb can see the running device:
+  `./extras/viny-motion-emu.sh status` and `adb devices` (MCP `device_status`).

@@ -13,12 +13,19 @@ rooting the **Play Store** image and configuring Burp interception.
 > **Why no `adb root` on Play Store images:** they are **production (`user`) builds**.
 > Google disables `adb root` on Play-certified images. Only `google_apis` (userdebug) allows it.
 
-## Option A — Root `google_apis` (userdebug) — already works
+## Option A — Root `google_apis` (userdebug) — already works (automatic)
 
 ```bash
-./extras/viny-motion-emu.sh start
-./extras/viny-motion-emu.sh root        # adb root (uid 0)
+./extras/viny-motion-emu.sh start         # boots viny-motion (emulator-5554) and auto-runs adb root
+./extras/viny-motion-emu.sh status        # shows rooted (uid=0)
+./extras/viny-motion-emu.sh root          # explicit adb root + uid=0 verification
+./extras/viny-motion-emu.sh profiles      # both AVDs: present/running/rootable/rooted
+./extras/viny-motion-emu.sh start play    # boot viny-motion-play (emulator-5556); start all = both
 ```
+
+`start` now defaults to the root profile and verifies `uid=0`. The MCP server mirrors this:
+`emulator_start` defaults to `profile="root"` with `auto_root=true`; `profile="play"` boots
+the Play Store AVD; `profile="all"` boots both.
 
 ## Option B — Root the Play Store image with Magisk (ramdisk patch)
 

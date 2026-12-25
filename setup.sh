@@ -43,10 +43,23 @@ echo ""
 # ---- 2. Check Python tools ----
 info "Checking Python tools..."
 
-PYTHON_TOOLS=(drozer objection frida-tools)
+PYTHON_TOOLS=(drozer objection frida-tools mcp)
 for tool in "${PYTHON_TOOLS[@]}"; do
   pip3 show "$tool" >/dev/null 2>&1 && ok "$tool" || warn "$tool (pip install $tool)"
 done
+
+# Check bundled MCP server
+if python3 -c "import mcp" >/dev/null 2>&1; then
+  ok "MCP Python SDK importable"
+else
+  warn "MCP Python SDK missing (pip install 'mcp>=1.2' — required by the viny-motion MCP server)"
+fi
+if [ -f "$ROOT/extras/viny-motion-mcp/mcp_server.py" ]; then
+  ok "viny-motion MCP server (extras/viny-motion-mcp/mcp_server.py)"
+  info "  Register with opencode/Cline: ./extras/viny-motion-mcp/install.sh"
+else
+  warn "viny-motion MCP server missing (extras/viny-motion-mcp/mcp_server.py)"
+fi
 
 echo ""
 
@@ -122,6 +135,7 @@ echo ""
 # ---- 6. Make scripts executable ----
 info "Setting permissions..."
 chmod +x "$ROOT"/phases/*.sh "$ROOT"/run.sh 2>/dev/null
+chmod +x "$ROOT"/extras/viny-motion-mcp/mcp_server.py "$ROOT"/extras/viny-motion-mcp/mcp_call.py "$ROOT"/extras/viny-motion-mcp/install.sh 2>/dev/null
 ok "scripts made executable"
 
 echo ""
@@ -136,7 +150,8 @@ echo "  3. Run: ./run.sh check"
 echo "  4. Run: ./run.sh all"
 echo ""
 echo "Optional:"
-echo "  - pip install drozer objection frida-tools"
+echo "  - pip install drozer objection frida-tools mcp"
+echo "  - ./extras/viny-motion-mcp/install.sh   # register viny-motion MCP in opencode/Cline"
 echo "  - apt install jadx"
 echo "  - docker run -p 8000:8000 opensecurity/mobsf"
 echo ""

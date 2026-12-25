@@ -118,7 +118,7 @@ flowchart TD
 | 01 | `static.sh` | jadx decompile, manifest audit, secrets, native libs |
 | 02 | `setup_viny_motion.sh` | Create/start viny-motion device, install APK |
 | 03 | `dynamic_drozer.sh` | Drozer enumeration + exploitation modules |
-| 03b | `dynamic_drozer_mcp.sh` | Drozer via viny-motion MCP tools (when available) |
+| 03b | `dynamic_drozer_mcp.sh` | Drozer via bundled viny-motion MCP server (`drozer_server_start` → `drozer_full_scan`) |
 | 04 | `dynamic_objection.sh` | Frida-based runtime hooking (SSL pinning, root bypass, keychain) |
 | 05 | `frida_hooks.sh` | Custom Frida scripts (method tracing, memory search, SSL bypass) |
 | 06 | `traffic_capture.sh` | Burp proxy setup, traffic logging, API endpoint extraction |
@@ -149,16 +149,31 @@ ARM-only APKs (libndk_translation) and fixing the soft keyboard, and
 [`docs/skills-map.md`](docs/skills-map.md) for the skill catalog mapped to every phase.
 
 ```bash
-./extras/viny-motion-emu.sh start              # boot AVD headless (KVM)
-./extras/viny-motion-emu.sh status             # device + boot state
+./extras/viny-motion-emu.sh start              # boot ROOT AVD (viny-motion) + auto adb root (uid=0)
+./extras/viny-motion-emu.sh start play         # boot Play Store AVD (viny-motion-play, emulator-5556)
+./extras/viny-motion-emu.sh start all          # boot both AVDs (root profile auto-rooted)
+./extras/viny-motion-emu.sh profiles           # list both AVDs: present/running/rootable/rooted
+./extras/viny-motion-emu.sh status [root|play|all]  # device + boot + root state
+./extras/viny-motion-emu.sh root [root|play]   # adb root + uid=0 verification (play needs Magisk)
 ./extras/viny-motion-emu.sh screenshot out.png # capture screen
 ./extras/viny-motion-emu.sh snap save <name>   # snapshot
 ./extras/viny-motion-emu.sh install app.apk    # install APK
 ./extras/viny-motion-emu.sh proxy 10.0.2.2:8080   # route via Burp
-./extras/viny-motion-emu.sh root               # adb root (userdebug image)
 ./extras/viny-motion-emu.sh fix-keyboard       # reset soft keyboard if it won't open
 ./extras/install-arm-apk.sh app.apk            # install an ARM-only APK (+ lib injection)
 ```
+
+Two AVDs are provisioned by `extras/setup-custom-emulator.sh`:
+
+| Profile | AVD | Serial | Image | Root |
+|---------|-----|--------|-------|------|
+| `root` (default) | `viny-motion` | `emulator-5554` | `google_apis` (userdebug) | Auto `adb root` on start (uid=0) |
+| `play` | `viny-motion-play` | `emulator-5556` | `google_apis_playstore` (user) | Native `adb root` refused; optional Magisk-patched ramdisk (`VINY_PLAY_RAMDISK`) |
+
+`start` defaults to the **rooted** `root` profile and roots it automatically. For Play
+Store-only apps use `start play` (unrooted unless booted with `VINY_PLAY_RAMDISK=/path/ramdisk-magisk.img`).
+MCP `emulator_start` defaults the same way and verifies uid=0; `emulators_list` and
+`device_status profile=all` report both profiles.
 
 For ARM-only APKs use the **Android 15 `google_apis` x86_64** image
 (`VINY_API=35`), which bundles `libndk_translation`. See
@@ -167,6 +182,50 @@ For ARM-only APKs use the **Android 15 `google_apis` x86_64** image
 Setup once (Android SDK cmdline-tools + emulator + Android 11 x86_64 image), then the
 pipeline's `02_setup_viny_motion` phase boots the device and every operation goes through
 the driver. Verified: KVM boot ~10s, Android 11 rooted, Frida/objection reachable.
+
+---
+
+## MCP Server (Android testing)
+
+The repo bundles a **viny-motion MCP server** (`extras/viny-motion-mcp/`) so AI clients
+(opencode, Cline, Claude Code, any MCP client) can drive Android testing interactively
+over stdio. It exposes **74 tools** across emulator/adb control (both AVD profiles,
+auto-root), static analysis, Frida/objection instrumentation, storage/traffic capture,
+drozer IPC testing, DAST, findings and reporting.
+
+```bash
+pip install 'mcp>=1.2'                         # MCP Python SDK
+./extras/viny-motion-mcp/install.sh            # register server 'genymotion' in opencode + Cline
+python3 extras/viny-motion-mcp/mcp_call.py --list
+python3 extras/viny-motion-mcp/mcp_call.py check_authorization
+python3 extras/viny-motion-mcp/mcp_call.py emulators_list
+python3 extras/viny-motion-mcp/mcp_call.py emulator_start profile=root
+python3 extras/viny-motion-mcp/mcp_call.py full_static_analysis apk_path=/path/to/app.apk
+```
+
+- **Project config:** `opencode.json` at the repo root registers server `genymotion`
+  automatically; Cline snippet and env vars are in
+  [`extras/viny-motion-mcp/README.md`](extras/viny-motion-mcp/README.md).
+- **Tool names:** clients expose them as `genymotion_<tool>` (e.g.
+  `genymotion_full_static_analysis`, `genymotion_drozer_full_scan`), matching phase 03b.
+- **Authorization:** every target/device tool enforces the same gate as the shell
+  pipeline (`target.authorization_ref` in `config/target.yaml`); refusals and errors
+  return `{"ok": false, "error": "..."}`.
+- **Artifacts/findings:** MCP runs write to `reports/mcp_<ts>/` and share
+  `findings/findings.json` (so `generate_report` / phase 08 include MCP findings).
+- **Main tools:** `full_static_analysis`, `full_dynamic_analysis`, `full_pentest`,
+  `emulators_list`, `emulator_start` (`profile="root"|"play"|"all"`, auto-root),
+  `emulator_root`, `device_status`, `apk_metadata`, `analyze_manifest`, `decompile_apk`,
+  `extract_secrets`, `sast_secrets_scan`, `sast_credential_keywords`,
+  `analyze_native_libs`, `search_code`, `run_semgrep`, `deep_code_analysis`,
+  `objection_*`, `frida_*`, `dump_storage`, `read_shared_prefs`, `query_database`,
+  `capture_traffic`, `get_api_endpoints`, `drozer_*`, `add_finding`, `list_findings`,
+  `get_findings_summary`, `run_pipeline_phase`, `run_dast`, `generate_report`.
+- **Phase 03b** runs `drozer_server_start` then `drozer_full_scan` through
+  `mcp_call.py`; it falls back cleanly to reference docs + phase 03 when MCP/drozer
+  runtime is unavailable.
+
+Full architecture + 74-tool reference: [`docs/mcp-server.md`](docs/mcp-server.md).
 
 ---
 
@@ -179,7 +238,7 @@ the driver. Verified: KVM boot ~10s, Android 11 rooted, Frida/objection reachabl
 > 3. **`./extras/setup-custom-emulator.sh`** — installs the Android SDK, **BOTH** system images (`google_apis` rooted + `google_apis_playstore` Play Store), and creates **BOTH** AVDs (`viny-motion` + `viny-motion-play`)
 >
 > **Then start testing:**
-> - **`./extras/viny-motion-emu.sh start`** — boot the custom emulator (KVM-accelerated, ~10s)
+> - **`./extras/viny-motion-emu.sh start`** — boot the rooted `viny-motion` AVD (KVM, ~10s, auto `adb root`)
 > - **`./extras/viny-motion-emu.sh root`** — adb root (userdebug image)
 > - **`./extras/viny-motion-emu.sh install app.apk`** — push an APK
 > - **`./extras/viny-motion-emu.sh proxy 10.0.2.2:8080`** — route through Burp
@@ -229,6 +288,7 @@ required tool or config value is missing, the run aborts with a list of what to 
 | aapt | APK metadata | `apt install aapt` |
 | jq | JSON processing | `apt install jq` |
 | python3 / curl | Runtime + HTTP | system |
+| mcp (Python SDK) | viny-motion MCP server (interactive Android testing + phase 03b) | `pip install 'mcp>=1.2'` |
 
 Config keys required in `config/target.yaml`: `apk.path`, `apk.package_name`,
 `viny-motion.device_name`, `proxy.host`, `proxy.port`, `target.authorization_ref`.
@@ -246,9 +306,10 @@ Config keys required in `config/target.yaml`: `apk.path`, `apk.package_name`,
 ## Directory Structure
 
 ```
-genymotion-pipeline/
+viny-motion/
 ├── run.sh                    # Master runner
 ├── setup.sh                  # Dependency installer
+├── opencode.json             # Registers genymotion MCP server for opencode
 ├── config/
 │   └── target.yaml           # APK path, device config, proxy, auth
 ├── phases/
@@ -256,7 +317,7 @@ genymotion-pipeline/
 │   ├── 01_static.sh          # Static analysis (jadx, secrets, manifest)
 │   ├── 02_setup_viny_motion.sh # Emulator setup + APK install
 │   ├── 03_dynamic_drozer.sh  # Drozer modules
-│   ├── 03b_dynamic_drozer_mcp.sh # Drozer via MCP tools
+│   ├── 03b_dynamic_drozer_mcp.sh # Drozer via bundled viny-motion MCP server
 │   ├── 04_dynamic_objection.sh # Objection/Frida hooks
 │   ├── 05_frida_hooks.sh     # Custom Frida scripts
 │   ├── 06_traffic_capture.sh # Burp proxy + traffic logging
@@ -278,6 +339,12 @@ genymotion-pipeline/
 │   ├── common.sh             # Shared helpers
 │   └── findings.sh           # Findings DB
 ├── extras/
+│   ├── viny-motion-mcp/      # viny-motion MCP server (74 Android testing tools)
+│   │   ├── mcp_server.py     #   MCP stdio server (FastMCP/MCPServer compatible)
+│   │   ├── pipeline_tools.py #   backend facade
+│   │   ├── pt_core/static/dynamic/drozer/findings.py  # tool backends
+│   │   ├── mcp_call.py       #   CLI bridge used by phase 03b
+│   │   └── install.sh        #   register 'genymotion' in opencode + Cline
 │   ├── burp-mcp/             # Burp Suite MCP server (proxy, Repeater, Scanner)
 │   ├── viny-motion-emu.sh    # Custom AOSP/QEMU emulator driver
 │   ├── secrets_scanner.py    # Master SAST secrets scanner (38 patterns)
@@ -335,6 +402,7 @@ auth:
 - **Custom Frida Scripts** — method tracing, memory search, SSL bypass, certificate pinning removal
 - **Traffic Capture** — Burp proxy chain, API endpoint extraction, request/response logging
 - **Storage Dump** — SharedPreferences, SQLite databases, files, keychain entries
+- **MCP Server (Android testing)** — bundled `genymotion` MCP server (74 tools: emulator/adb, both AVD profiles with auto-root, static, dynamic, storage, traffic, drozer, DAST, findings/reporting) for opencode/Cline/any MCP client
 - **Findings Report** — aggregated findings with severity, evidence, and remediation
 
 ---
@@ -362,6 +430,19 @@ auth:
 ```bash
 ./run.sh --rag 01_static        # Query RAG for relevant skills
 ```
+
+### MCP-Driven (opencode / Cline / CLI bridge)
+
+```bash
+./extras/viny-motion-mcp/install.sh                       # register 'genymotion' MCP server
+python3 extras/viny-motion-mcp/mcp_call.py --list          # 74 tools
+python3 extras/viny-motion-mcp/mcp_call.py drozer_full_scan package=com.example.app
+python3 extras/viny-motion-mcp/mcp_call.py run_dast endpoints_file=/path/endpoints.txt
+```
+
+In an MCP client, ask the `genymotion` server to run e.g. `full_static_analysis`,
+`full_dynamic_analysis`, `drozer_full_scan`, or `full_pentest`; results land in
+`reports/mcp_<ts>/` and `findings/findings.json`.
 
 ---
 

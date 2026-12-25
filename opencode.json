@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "genymotion": {
+      "type": "local",
+      "command": ["python3", "extras/viny-motion-mcp/mcp_server.py"],
+      "enabled": true,
+      "timeout": 300000
+    }
+  }
+}
